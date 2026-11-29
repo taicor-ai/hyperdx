@@ -2,12 +2,17 @@ import type { InstallationApiResponse } from '@hyperdx/common-utils/dist/types';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { serializeError } from 'serialize-error';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { validateRequest } from 'zod-express-middleware';
 
 import * as config from '@/config';
 import { createTeam, isTeamExisting } from '@/controllers/team';
 import { handleAuthError, redirectToDashboard } from '@/middleware/auth';
+import { parsePublicBody } from '@/middleware/bodyParser';
+import {
+  loginRateLimiter,
+  markRejectedLogin,
+} from '@/middleware/loginRateLimiter';
 import TeamInvite from '@/models/teamInvite';
 import User from '@/models/user'; // TODO -> do not import model directly
 import { setupTeamDefaults } from '@/setupDefaults';
@@ -89,17 +94,21 @@ router.get('/installation', async (_, res: InstallationEspRes, next) => {
 router.post(
   '/login/password',
   requirePasswordAuth,
+  parsePublicBody,
+  loginRateLimiter,
   passport.authenticate('local', {
     failWithError: true,
     failureMessage: true,
   }),
   redirectToDashboard,
+  markRejectedLogin,
   handleAuthError,
 );
 
 router.post(
   '/register/password',
   requirePasswordAuth,
+  parsePublicBody,
   validateRequest({ body: registrationSchema }),
   async (req, res, next) => {
     try {
@@ -187,6 +196,7 @@ router.get('/logout', (req, res, next) => {
 router.post(
   '/team/setup/:token',
   requirePasswordAuth,
+  parsePublicBody,
   async (req, res, next) => {
     try {
       const { password } = req.body;

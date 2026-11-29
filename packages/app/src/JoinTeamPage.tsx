@@ -10,7 +10,7 @@ import {
   TextInput,
 } from '@mantine/core';
 
-import { usePageTitle } from './theme/ThemeProvider';
+import { usePageTitle } from './brand';
 import { IS_OIDC_ENABLED } from './config';
 import { PasswordCheck } from './PasswordCheck';
 

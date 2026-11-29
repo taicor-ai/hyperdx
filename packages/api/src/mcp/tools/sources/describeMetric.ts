@@ -8,21 +8,25 @@ import {
 } from '@hyperdx/common-utils/dist/clickhouse';
 import { getMetadata } from '@hyperdx/common-utils/dist/core/metadata';
 import { SourceKind } from '@hyperdx/common-utils/dist/types';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 
-import { ClickhouseClient } from '@/clickhouse';
-import { getConnectionById } from '@/controllers/connection';
-import { getSource } from '@/controllers/sources';
+import type { ClickhouseClient } from '@/clickhouse';
+import { READ_ONLY_TOOL } from '@/mcp/tools/annotations';
 import {
   clickHouseErrorResult,
   parseTimeRange,
 } from '@/mcp/tools/query/helpers';
-import type { ToolRegistrar } from '@/mcp/tools/types';
+import type { McpContext, ToolRegistrar } from '@/mcp/tools/types';
+import {
+  getMcpClickhouseClient,
+  McpConnectionNotFoundError,
+} from '@/mcp/utils/clickhouse';
 import {
   mcpServerError,
   mcpUserError,
   sanitizeFetchError,
 } from '@/mcp/utils/errors';
+import { getMcpSource } from '@/mcp/utils/sources';
 import { MCP_TOOL_TIMEOUT_MS, runWithTimeout } from '@/mcp/utils/timeout';
 import logger from '@/utils/logger';
 import { trimToolResponse } from '@/utils/trimToolResponse';
@@ -88,7 +92,7 @@ const describeMetricSchema = z.object({
   kind: z
     .enum(DISCOVERABLE_METRIC_KINDS)
     .describe(
-      'Metric kind: "gauge" | "sum" | "histogram" | "exponential histogram" | "summary". Required. ' +
+      'OTel metric kind of metricName, which selects the metric table to read. ' +
         'Discover via clickstack_list_metrics (which returns name + kind per entry) ' +
         'or clickstack_describe_source (which groups metric-name samples by kind). ' +
         'A metric name can legitimately live in more than one kind (e.g. ' +
@@ -110,7 +114,7 @@ const describeMetricSchema = z.object({
     .optional()
     .default(true)
     .describe(
-      'When true (default), sample up to ' +
+      'Sample up to ' +
         `${MAX_ATTR_VALUES} distinct values per attribute key for the top ${MAX_ATTR_KEYS_TO_SAMPLE} attributes. ` +
         'Set false to skip value sampling for faster responses on high-cardinality metrics.',
     ),
@@ -467,11 +471,11 @@ async function sampleAttributeValues({
 }
 
 async function describeMetricImpl(
-  teamId: string,
+  context: McpContext,
   input: z.infer<typeof describeMetricSchema>,
   signal: AbortSignal,
 ) {
-  const source = await getSource(teamId, input.sourceId);
+  const source = await getMcpSource(context, input.sourceId);
   if (!source) {
     return mcpUserError(
       `Source "${input.sourceId}" not found. Call clickstack_list_sources to see available source IDs.`,
@@ -493,20 +497,16 @@ async function describeMetricImpl(
   }
   const { startDate, endDate } = timeRange;
 
-  const connection = await getConnectionById(
-    teamId,
-    source.connection.toString(),
-    true,
-  );
-  if (!connection) {
+  let clickhouseClient: ClickhouseClient;
+  try {
+    clickhouseClient = await getMcpClickhouseClient(
+      context,
+      source.connection.toString(),
+    );
+  } catch (e) {
+    if (!(e instanceof McpConnectionNotFoundError)) throw e;
     return mcpUserError(`Connection not found for source "${input.sourceId}".`);
   }
-
-  const clickhouseClient = new ClickhouseClient({
-    host: connection.host,
-    username: connection.username,
-    password: connection.password,
-  });
   const metadata = getMetadata(clickhouseClient);
   const databaseName = source.from.databaseName;
   const connectionId = source.connection.toString();
@@ -681,7 +681,11 @@ async function describeMetricImpl(
     },
   };
 
-  const { data: trimmed, isTrimmed } = trimToolResponse(responseObj);
+  const {
+    data: trimmed,
+    isTrimmed,
+    notes: trimNotes,
+  } = trimToolResponse(responseObj);
   return {
     content: [
       {
@@ -691,6 +695,7 @@ async function describeMetricImpl(
             ? {
                 ...trimmed,
                 note: 'Result was trimmed for context size. Set sampleValues:false or narrow startTime/endTime.',
+                trimNotes,
               }
             : trimmed,
           null,
@@ -713,7 +718,7 @@ export function registerDescribeMetric({
     'clickstack_describe_metric',
     {
       title: 'Describe Metric',
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY_TOOL,
       description:
         'DRILL-DOWN: Use after clickstack_list_metrics (or after a clickstack_describe_source ' +
         'sample) to get attribute keys, sampled values, unit, and description for a ' +
@@ -740,7 +745,7 @@ export function registerDescribeMetric({
       // the typed shape we need for downstream calls.
       const input = describeMetricSchema.parse(rawInput);
       const outcome = await runWithTimeout(
-        signal => describeMetricImpl(teamId.toString(), input, signal),
+        signal => describeMetricImpl(context, input, signal),
         { timeoutMs: DESCRIBE_TIMEOUT_MS },
       );
       if (!outcome.timedOut) {

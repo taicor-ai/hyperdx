@@ -86,7 +86,6 @@ jobs:
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
           image="$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.image.outputs.tag }}"
           docker image inspect --format '{{.Id}}' "$image" > "$RUNNER_TEMP/image-id.txt"
-          # The tested Zod backport remains visible to version-based scanners.
           "$RUNNER_TEMP/trivy" image --scanners vuln --format json --output "$RUNNER_TEMP/vulnerabilities.json" "$image"
           "$RUNNER_TEMP/trivy" image --scanners secret --exit-code 1 --format template --template '{{range .}}{{if .Secrets}}{{.Target}}{{"\n"}}{{range .Secrets}}{{.RuleID}} {{.Severity}}{{"\n"}}{{end}}{{end}}{{end}}' "$image" > "$RUNNER_TEMP/secret-summary.txt"
 

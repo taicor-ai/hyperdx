@@ -2,16 +2,34 @@ import {
   appliesPromqlReducer,
   displayTypeSupportsInstantQuery,
   displayTypeSupportsReducer,
+  getExemplarPromqlExpression,
   getPromqlMacroInputs,
   getPromqlSeries,
   getQueriedPromqlSeries,
   isRangeQuery,
+  parsePromqlLe,
   PROMQL_MACROS,
   promqlSeriesQueryType,
   promqlStep,
   reducePromqlSamples,
 } from '@/core/promql';
 import { DisplayType, PromqlReducer } from '@/types';
+
+describe('getExemplarPromqlExpression', () => {
+  it('returns the only expression, in either saved shape', () => {
+    expect(getExemplarPromqlExpression('up')).toBe('up');
+    expect(
+      getExemplarPromqlExpression([{ expression: 'up' }, { expression: ' ' }]),
+    ).toBe('up');
+  });
+
+  it('returns undefined for several expressions or none', () => {
+    expect(
+      getExemplarPromqlExpression([{ expression: 'a' }, { expression: 'b' }]),
+    ).toBeUndefined();
+    expect(getExemplarPromqlExpression(undefined)).toBeUndefined();
+  });
+});
 
 describe('getPromqlSeries', () => {
   it('returns the expression list as-is', () => {
@@ -247,6 +265,22 @@ describe('promqlStep with a window', () => {
 
   it('never floors a granularity the tile picked', () => {
     expect(promqlStep('15 second', hour, 300)).toBe('15s');
+  });
+});
+
+describe('parsePromqlLe', () => {
+  it.each([
+    ['0.5', 0.5],
+    ['10', 10],
+    ['1e+06', 1e6],
+    ['-1', -1],
+    ['+Inf', Infinity],
+  ])('parses %s', (le, expected) => {
+    expect(parsePromqlLe(le)).toBe(expected);
+  });
+
+  it.each([undefined, '', ' ', 'abc'])('is NaN for %p', le => {
+    expect(parsePromqlLe(le)).toBeNaN();
   });
 });
 

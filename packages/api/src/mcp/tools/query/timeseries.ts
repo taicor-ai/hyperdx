@@ -1,6 +1,7 @@
 import { FIXED_TIME_BUCKET_EXPR_ALIAS } from '@hyperdx/common-utils/dist/core/renderChartConfig';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 
+import { READ_ONLY_TOOL } from '@/mcp/tools/annotations';
 import type { ToolRegistrar } from '@/mcp/tools/types';
 import { mcpUserError } from '@/mcp/utils/errors';
 
@@ -44,9 +45,7 @@ const timeseriesSchema = z.object({
     .enum(['line', 'stacked_bar', 'stacked_line'])
     .optional()
     .default('line')
-    .describe(
-      'Chart shape. "line" for line chart (default), "stacked_bar" for stacked bar chart, "stacked_line" for stacked line (area) chart.',
-    ),
+    .describe('Chart type. "stacked_line" is a stacked area chart.'),
   where: whereSchema.describe(
     'Row filter applied to ALL select items. ' +
       'Scopes the entire query — use to restrict by service, severity, etc. ' +
@@ -73,13 +72,11 @@ const timeseriesSchema = z.object({
 // ─── Tool registration ───────────────────────────────────────────────────────
 
 export function registerTimeseries({ context, registerTool }: ToolRegistrar) {
-  const { teamId } = context;
-
   registerTool(
     'clickstack_timeseries',
     {
       title: 'Time-Series Chart',
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY_TOOL,
       description:
         'Plot metrics over time as a line or stacked bar chart. ' +
         'Use this when you need to visualize trends, compare time-series, ' +
@@ -145,13 +142,9 @@ export function registerTimeseries({ context, registerTool }: ToolRegistrar) {
         ...(input.granularity ? { granularity: input.granularity } : {}),
       });
 
-      const result = await runConfigTile(
-        teamId.toString(),
-        tile,
-        startDate,
-        endDate,
-        { granularity: input.granularity },
-      );
+      const result = await runConfigTile(context, tile, startDate, endDate, {
+        granularity: input.granularity,
+      });
 
       // Surface language-mismatch warnings so the agent knows the top-level
       // where was not applied to every select item.
