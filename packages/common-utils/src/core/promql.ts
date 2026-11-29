@@ -28,6 +28,19 @@ export function getPromqlSeries(config: {
 }
 
 /**
+ * The one expression exemplars can be drawn for. Undefined when a chart plots
+ * several, since a marker could not say which line it belongs to.
+ */
+export function getExemplarPromqlExpression(
+  promqlExpression: PromqlExpressionList | undefined,
+): string | undefined {
+  const series = getPromqlSeries({ promqlExpression }).filter(
+    ({ expression }) => expression.trim(),
+  );
+  return series.length === 1 ? series[0].expression : undefined;
+}
+
+/**
  * The expressions a PromQL config actually queries. Blank rows are skipped so
  * an unfinished one the editor is still holding never reaches Prometheus. Only
  * time series charts plot several result sets.
@@ -107,7 +120,7 @@ export function reducePromqlSamples(
  * A HyperDX granularity ("5 minute") as a Prometheus step, in seconds. A
  * `minGranularitySeconds` floor only applies when the granularity is `auto`.
  */
-const promqlStepSeconds = (
+export const promqlStepSeconds = (
   granularity: string | undefined,
   dateRange?: [Date, Date],
   minGranularitySeconds?: number,
@@ -132,6 +145,17 @@ export const promqlStep = (
   minGranularitySeconds?: number,
 ): string =>
   `${promqlStepSeconds(granularity, dateRange, minGranularitySeconds)}s`;
+
+/**
+ * A histogram bucket's `le` label as its upper bound. Prometheus writes the
+ * open-ended bucket as `+Inf`, which `Number` and `parseFloat` don't accept.
+ * NaN for a missing or non-numeric label.
+ */
+export function parsePromqlLe(le: string | undefined): number {
+  if (le === '+Inf') return Infinity;
+  if (le == null || le.trim() === '') return NaN;
+  return Number(le);
+}
 
 /**
  * Prometheus' default scrape interval, which `$__rate_interval` assumes when

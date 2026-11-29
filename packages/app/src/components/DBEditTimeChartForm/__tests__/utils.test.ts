@@ -3,11 +3,15 @@ import {
   ChartVariable,
   DashboardFilter,
   DisplayType,
+  Filter,
+  PromqlConditionFilter,
   PromqlExpressionList,
+  RawSqlConfigWithDateRange,
   SavedChartConfig,
   SourceKind,
   TSource,
 } from '@hyperdx/common-utils/dist/types';
+import { fromPartial } from '@total-typescript/shoehorn';
 
 import { ChartEditorFormState } from '@/components/ChartEditor/types';
 import {
@@ -17,12 +21,16 @@ import {
   buildSampleEventsConfig,
   computeDbTimeChartConfig,
   displayTypeToActiveTab,
+  getPreviewBlockingFilters,
   isQueryReady,
+  orderByToTableSortState,
   resolvePreviewVariables,
   resolveTilePreviewFilters,
   seriesToFilters,
+  tableSortStateToOrderBy,
   tabQueriesData,
   TABS_WITH_GENERATED_SQL,
+  withBroadcastFilters,
 } from '@/components/DBEditTimeChartForm/utils';
 
 // ---------------------------------------------------------------------------
@@ -51,12 +59,12 @@ const builderConfig: ChartConfigWithDateRange = {
   granularity: 'auto',
 } as ChartConfigWithDateRange;
 
-const rawSqlConfig = {
-  configType: 'sql' as const,
+const rawSqlConfig: RawSqlConfigWithDateRange = {
+  configType: 'sql',
   sqlTemplate: 'SELECT count() FROM logs',
   connection: 'clickhouse',
   dateRange,
-} as ChartConfigWithDateRange;
+};
 
 const logSource = {
   kind: SourceKind.Log,
@@ -140,11 +148,13 @@ describe('isQueryReady', () => {
 
   it('returns truthy for metric sources with metricTables but empty tableName', () => {
     expect(
-      isQueryReady({
-        ...builderConfig,
-        from: { databaseName: 'default', tableName: '' },
-        metricTables: { gauge: 'metrics.gauge' },
-      } as ChartConfigWithDateRange),
+      isQueryReady(
+        fromPartial({
+          ...builderConfig,
+          from: { databaseName: 'default', tableName: '' },
+          metricTables: { gauge: 'metrics.gauge' },
+        }),
+      ),
     ).toBeTruthy();
   });
 
@@ -157,7 +167,7 @@ describe('isQueryReady', () => {
       isQueryReady({
         ...rawSqlConfig,
         sqlTemplate: '',
-      } as ChartConfigWithDateRange),
+      }),
     ).toBe(false);
   });
 
@@ -167,6 +177,7 @@ describe('isQueryReady', () => {
         configType: 'promql',
         promqlExpression: [{ expression: 'up' }],
         connection: 'local',
+        source: 'source-promql',
         dateRange,
       }),
     ).toBeTruthy();
@@ -176,6 +187,7 @@ describe('isQueryReady', () => {
         configType: 'promql',
         promqlExpression: 'up',
         connection: 'local',
+        source: 'source-promql',
         dateRange,
       }),
     ).toBeTruthy();
@@ -187,6 +199,7 @@ describe('isQueryReady', () => {
         configType: 'promql',
         promqlExpression: [{ expression: '' }],
         connection: 'local',
+        source: 'source-promql',
         dateRange,
       }),
     ).toBeFalsy();
@@ -201,6 +214,7 @@ describe('isQueryReady', () => {
         displayType: DisplayType.Number,
         promqlExpression: [{ expression: '' }, { expression: 'up' }],
         connection: 'local',
+        source: 'source-promql',
         dateRange,
       }),
     ).toBeFalsy();
@@ -210,6 +224,7 @@ describe('isQueryReady', () => {
         displayType: DisplayType.Line,
         promqlExpression: [{ expression: '' }, { expression: 'up' }],
         connection: 'local',
+        source: 'source-promql',
         dateRange,
       }),
     ).toBeTruthy();
@@ -227,6 +242,7 @@ describe('buildRenderedPromqlExpression', () => {
   ): ChartConfigWithDateRange => ({
     configType: 'promql',
     connection: 'local',
+    source: 'source-promql',
     displayType: DisplayType.Line,
     promqlExpression: [{ expression: 'up' }],
     dateRange,
@@ -596,6 +612,7 @@ describe('resolvePreviewVariables', () => {
     configType: 'promql',
     promqlExpression: 'up{service=~"$service"}',
     connection: 'local',
+    source: 'source-promql',
     dateRange,
   };
 
@@ -639,11 +656,16 @@ describe('resolveTilePreviewFilters', () => {
     { type: 'sql' as const, condition: "ServiceName IN ('api')" },
   ];
   const variables = [{ name: 'service', values: ['api'] }];
+  const promqlFilter: PromqlConditionFilter = {
+    type: 'promql',
+    condition: 'job="api"',
+  };
 
   const promqlConfig: ChartConfigWithDateRange = {
     configType: 'promql',
     promqlExpression: 'up{service=~"$service"}',
     connection: 'local',
+    source: 'source-promql',
     dateRange,
   };
 
@@ -681,6 +703,7 @@ describe('resolveTilePreviewFilters', () => {
       filters: dashboardFilters,
       variables: [],
       missingRequiredFilterNames: [],
+      canPreviewWithoutFilters: false,
     });
   });
 
@@ -693,11 +716,34 @@ describe('resolveTilePreviewFilters', () => {
       filters: undefined,
       variables: [{ name: 'service', values: [] }],
       missingRequiredFilterNames: [],
+      canPreviewWithoutFilters: false,
     });
   });
 
-  it('never hands filters to a PromQL tile', () => {
-    expect(resolve({ config: promqlConfig }).filters).toBeUndefined();
+  it('never hands SQL filters to a PromQL tile', () => {
+    expect(resolve({ config: promqlConfig }).filters).toEqual([]);
+  });
+
+  it('hands each tile the filters in its own query language', () => {
+    const filters = [...dashboardFilters, promqlFilter];
+
+    expect(resolve({ config: promqlConfig, filters }).filters).toEqual([
+      promqlFilter,
+    ]);
+    expect(resolve({ filters }).filters).toEqual(dashboardFilters);
+    expect(
+      resolve({ config: rawSqlWithFiltersMacro, filters }).filters,
+    ).toEqual(dashboardFilters);
+  });
+
+  it('drops PromQL filters when turned off', () => {
+    expect(
+      resolve({
+        config: promqlConfig,
+        filters: [promqlFilter],
+        applySelections: false,
+      }).filters,
+    ).toBeUndefined();
   });
 
   it('drops the filters a raw-SQL template would not apply', () => {
@@ -758,6 +804,134 @@ describe('resolveTilePreviewFilters', () => {
         applySelections: false,
       }).missingRequiredFilterNames,
     ).toEqual([]);
+  });
+
+  it('still blocks on a referenced source variable while the filters are turned off', () => {
+    const sourceVariable: DashboardFilter = {
+      id: 'f3',
+      type: 'DATA_SOURCE',
+      name: 'Logs source',
+      allowedSourceKinds: [SourceKind.Log],
+      isBroadcastEnabled: false,
+      isVariableEnabled: true,
+      variableName: 'logs',
+      minSelections: 1,
+      maxSelections: 1,
+    };
+    const unsatisfiedRequiredFilters = [requiredFilter, sourceVariable];
+
+    expect(
+      resolve({
+        config: rawSqlWithFiltersMacro,
+        unsatisfiedRequiredFilters,
+        applySelections: false,
+        referenceVariableNames: ['logs'],
+      }).missingRequiredFilterNames,
+    ).toEqual(['Logs source']);
+    expect(
+      resolve({ unsatisfiedRequiredFilters, applySelections: false })
+        .missingRequiredFilterNames,
+    ).toEqual([]);
+  });
+});
+
+describe('getPreviewBlockingFilters', () => {
+  const sourceVariable: DashboardFilter = {
+    id: 'logs',
+    type: 'DATA_SOURCE',
+    name: 'Logs source',
+    allowedSourceKinds: [SourceKind.Log],
+    isBroadcastEnabled: false,
+    isVariableEnabled: true,
+    variableName: 'logs',
+    minSelections: 1,
+    maxSelections: 1,
+  };
+  const requiredVariable: DashboardFilter = {
+    id: 'env',
+    type: 'STATIC_LIST',
+    name: 'Environment',
+    options: ['prod'],
+    isBroadcastEnabled: false,
+    isVariableEnabled: true,
+    variableName: 'env',
+    minSelections: 1,
+  };
+  const rawSqlWithVariable: ChartConfigWithDateRange = {
+    configType: 'sql',
+    sqlTemplate: "SELECT count() FROM logs WHERE env = '$env'",
+    connection: 'clickhouse',
+    dateRange,
+  };
+
+  const getBlocking = (
+    overrides: Partial<Parameters<typeof getPreviewBlockingFilters>[0]> = {},
+  ) =>
+    getPreviewBlockingFilters({
+      config: rawSqlWithVariable,
+      sourceId: undefined,
+      variables: [{ name: 'env', values: [] }],
+      unsatisfiedRequiredFilters: [sourceVariable, requiredVariable],
+      applySelections: true,
+      referenceVariableNames: ['logs'],
+      ...overrides,
+    });
+
+  it('offers turning off the filters when that clears part of the block', () => {
+    expect(getBlocking()).toEqual({
+      missingRequiredFilterNames: ['Logs source', 'Environment'],
+      canPreviewWithoutFilters: true,
+    });
+  });
+
+  it('does not offer turning off the filters when only a reference variable blocks', () => {
+    expect(
+      getBlocking({ unsatisfiedRequiredFilters: [sourceVariable] }),
+    ).toEqual({
+      missingRequiredFilterNames: ['Logs source'],
+      canPreviewWithoutFilters: false,
+    });
+  });
+
+  it('does not offer turning off the filters when they are already off', () => {
+    expect(getBlocking({ applySelections: false })).toEqual({
+      missingRequiredFilterNames: ['Logs source'],
+      canPreviewWithoutFilters: false,
+    });
+  });
+
+  it('blocks only on reference variables when no query could be built', () => {
+    expect(getBlocking({ config: undefined })).toEqual({
+      missingRequiredFilterNames: ['Logs source'],
+      canPreviewWithoutFilters: false,
+    });
+  });
+});
+
+describe('withBroadcastFilters', () => {
+  const sqlFilter: Filter = { type: 'sql', condition: "ServiceName = 'api'" };
+  const promqlFilter: PromqlConditionFilter = {
+    type: 'promql',
+    condition: 'job="api"',
+  };
+  const promqlConfig: ChartConfigWithDateRange = {
+    configType: 'promql',
+    promqlExpression: 'up',
+    connection: 'local',
+    source: 'source-promql',
+    dateRange,
+  };
+
+  it('attaches only PromQL filters to a PromQL config', () => {
+    expect(
+      withBroadcastFilters(promqlConfig, [sqlFilter, promqlFilter]),
+    ).toMatchObject({ filters: [promqlFilter] });
+  });
+
+  it('attaches only SQL and Lucene filters to other configs', () => {
+    expect(
+      withBroadcastFilters(builderConfig, [sqlFilter, promqlFilter]),
+    ).toMatchObject({ filters: [sqlFilter] });
   });
 });
 
@@ -1183,5 +1357,51 @@ describe('buildGroupByConnectionProps', () => {
     });
 
     expect(result).toEqual({ tableConnection });
+  });
+});
+
+describe('table sort state <-> Order By', () => {
+  it.each([
+    ['"duration min" ASC', { id: '"duration min"', desc: false }],
+    [
+      'round(Duration / 1e6, 2) DESC',
+      { id: 'round(Duration / 1e6, 2)', desc: true },
+    ],
+    ['Duration desc', { id: 'Duration', desc: true }],
+    [
+      '(TimestampTime, Timestamp) DESC',
+      { id: '(TimestampTime, Timestamp)', desc: true },
+    ],
+    ['"a, b" ASC', { id: '"a, b"', desc: false }],
+    [
+      "arrayElement(Attributes, 'k') DESC",
+      { id: "arrayElement(Attributes, 'k')", desc: true },
+    ],
+  ])('parses %s and serializes it back', (orderBy, expected) => {
+    const sort = orderByToTableSortState(orderBy);
+    expect(sort).toEqual([expected]);
+    expect(tableSortStateToOrderBy(sort)).toBe(
+      orderBy.replace(/desc$/, 'DESC'),
+    );
+  });
+
+  it.each([
+    '',
+    '   ',
+    'Duration',
+    '(TimestampTime, Timestamp)',
+    'Duration DESC NULLS LAST',
+    'Timestamp DESC, ServiceName ASC',
+    'TimestampTime ASC, Timestamp DESC',
+  ])(
+    'returns an empty sort for an Order By that is not a single key with a trailing direction (%p)',
+    orderBy => {
+      expect(orderByToTableSortState(orderBy)).toEqual([]);
+    },
+  );
+
+  it('serializes an empty or null sort as an empty Order By', () => {
+    expect(tableSortStateToOrderBy([])).toBe('');
+    expect(tableSortStateToOrderBy(null)).toBe('');
   });
 });
