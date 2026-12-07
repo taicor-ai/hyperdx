@@ -126,8 +126,11 @@ ENV OTEL_SERVICE_NAME=hdx-oss-app
 ENV NODE_ENV=production
 
 # Pick up Alpine security fixes newer than the base image, then remove package
-# managers from production image (not needed at runtime)
-RUN apk upgrade --no-cache && \
+# managers from production image (not needed at runtime).
+# Nothing above this step changes when Alpine publishes a fix, so CI's layer
+# cache would keep serving the old upgrade. Bump ALPINE_REFRESH to force it.
+ARG ALPINE_REFRESH=2026-12-07
+RUN echo "Alpine refresh ${ALPINE_REFRESH}" && apk upgrade --no-cache && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
     /usr/local/bin/yarn /usr/local/bin/yarnpkg \
