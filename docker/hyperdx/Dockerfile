@@ -7,7 +7,9 @@
 # - Mongo
 # - Otel Collector (otelcol)
 
-ARG NODE_VERSION=22.23.5
+ARG NODE_VERSION=22.24.0
+# Amazon Inspector marks Alpine 3.25 images UNSUPPORTED_OS and does not scan them.
+ARG NODE_ALPINE_VERSION=3.24
 ARG CLICKHOUSE_VERSION=26.10.3.7
 ARG OTEL_COLLECTOR_VERSION=0.165.0
 ARG OTEL_COLLECTOR_CORE_VERSION=1.71.0
@@ -43,7 +45,7 @@ RUN go mod download
 COPY packages/otel-collector/ ./
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /migrate ./cmd/migrate
 
-FROM node:${NODE_VERSION}-alpine AS node_base
+FROM node:${NODE_VERSION}-alpine${NODE_ALPINE_VERSION} AS node_base
 
 WORKDIR /app
 
@@ -107,7 +109,7 @@ RUN --mount=type=cache,target=/root/.yarn/berry/cache,id=yarn-cache \
 
 
 # prod ############################################################################################
-FROM node:${NODE_VERSION}-alpine AS prod
+FROM node:${NODE_VERSION}-alpine${NODE_ALPINE_VERSION} AS prod
 
 LABEL org.opencontainers.image.vendor="HyperDX" \
       org.opencontainers.image.title="HyperDX Production" \
@@ -129,7 +131,7 @@ ENV NODE_ENV=production
 # managers from production image (not needed at runtime).
 # Nothing above this step changes when Alpine publishes a fix, so CI's layer
 # cache would keep serving the old upgrade. Bump ALPINE_REFRESH to force it.
-ARG ALPINE_REFRESH=2026-12-07
+ARG ALPINE_REFRESH=2026-12-17
 RUN echo "Alpine refresh ${ALPINE_REFRESH}" && apk upgrade --no-cache && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
