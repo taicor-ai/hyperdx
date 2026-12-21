@@ -43,6 +43,7 @@ const CH_USER_INPUT_ERRORS = new Set([
   'THERE_IS_NO_COLUMN',
   'NO_COMMON_TYPE',
   'ILLEGAL_TYPE_OF_ARGUMENT',
+  'NOT_AN_AGGREGATE',
 ]);
 
 /**
@@ -426,11 +427,12 @@ router.post(
         const safeMsg =
           (err.message.split('\n')[0] ?? '').slice(0, 300) || 'Query error';
         searchQueryErrors.add(1, { error_type: chType });
-        logger.error({ chType, safeMsg }, '[search] ClickHouse query error');
 
         if (CH_USER_INPUT_ERRORS.has(chType)) {
+          logger.warn({ chType, safeMsg }, '[search] ClickHouse query refused');
           return res.status(400).json({ message: `${chType}: ${safeMsg}` });
         }
+        logger.error({ chType, safeMsg }, '[search] ClickHouse query error');
         return res.status(500).json({ message: 'Query execution failed' });
       }
 

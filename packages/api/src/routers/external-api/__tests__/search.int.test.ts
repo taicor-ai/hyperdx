@@ -476,6 +476,17 @@ describe('External API v2 Search', () => {
     expect(res.body).toHaveProperty('message');
   });
 
+  it('returns 400 with the reason when select mixes columns and aggregates', async () => {
+    const res = await search({
+      sourceId: logSource.id.toString(),
+      startTime: iso(DEFAULT_START_TIME),
+      endTime: iso(DEFAULT_END_TIME),
+      select: 'ServiceName, count() AS n',
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/^NOT_AN_AGGREGATE: /);
+  });
+
   // -------------------------------------------------------------------------
   // Boundary values
   // -------------------------------------------------------------------------
