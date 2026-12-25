@@ -931,6 +931,66 @@ describe('External API v2 Charts', () => {
       expect(Number(response.body.data[0]['series_0.data'])).toBe(25);
     });
 
+    it.each([
+      {
+        metricDataType: undefined,
+        hasTables: true,
+        supported: 'gauge, histogram, sum',
+      },
+      {
+        metricDataType: MetricsDataType.Summary,
+        hasTables: true,
+        supported: 'gauge, histogram, sum',
+      },
+      {
+        metricDataType: MetricsDataType.Gauge,
+        hasTables: false,
+        supported: 'none',
+      },
+    ])(
+      'should return 400 for metricDataType $metricDataType when the metric source has no table for it (hasTables=$hasTables)',
+      async ({ metricDataType, hasTables, supported }) => {
+        const source = hasTables
+          ? metricSource
+          : await Source.create({
+              kind: SourceKind.Metric,
+              team: team._id,
+              from: { databaseName: DEFAULT_DATABASE, tableName: '' },
+              timestampValueExpression: 'TimeUnix',
+              connection: connection._id,
+              name: 'Metrics without tables',
+            });
+        const payload = {
+          startTime: DEFAULT_START_TIME,
+          endTime: DEFAULT_END_TIME,
+          series: [
+            {
+              sourceId: logSource.id.toString(),
+              aggFn: 'count',
+              where: '',
+              groupBy: [],
+            },
+            {
+              sourceId: source.id.toString(),
+              aggFn: 'avg',
+              metricName: 'test.metric.gauge',
+              metricDataType,
+              where: '',
+              groupBy: [],
+            },
+          ],
+        };
+
+        const response = await authRequest('post', BASE_URL)
+          .send(payload)
+          .expect(400);
+
+        expect(response.body.error).toBe(
+          `Series 1 needs a metricDataType this source supports: ${supported}`,
+        );
+      },
+    );
+
     it('should process series from different sources', async () => {
       const payload = {
         startTime: DEFAULT_START_TIME,
