@@ -603,8 +603,11 @@ router.post(
                 }
 
                 if (source.kind === SourceKind.Metric) {
+                  // Chart queries cannot read summary metrics.
                   const supportedTypes = Object.values(MetricsDataType).filter(
-                    type => _.get(source.metricTables, type),
+                    type =>
+                      type !== MetricsDataType.Summary &&
+                      _.get(source.metricTables, type),
                   );
                   if (
                     !series.metricDataType ||

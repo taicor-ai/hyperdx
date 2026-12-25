@@ -934,32 +934,34 @@ describe('External API v2 Charts', () => {
     it.each([
       {
         metricDataType: undefined,
-        hasTables: true,
-        supported: 'gauge, histogram, sum',
+        metricTables: { gauge: 'otel_metrics_gauge' },
+        supported: 'gauge',
       },
       {
         metricDataType: MetricsDataType.Summary,
-        hasTables: true,
-        supported: 'gauge, histogram, sum',
+        metricTables: {
+          gauge: 'otel_metrics_gauge',
+          summary: 'otel_metrics_summary',
+        },
+        supported: 'gauge',
       },
       {
         metricDataType: MetricsDataType.Gauge,
-        hasTables: false,
+        metricTables: undefined,
         supported: 'none',
       },
     ])(
-      'should return 400 for metricDataType $metricDataType when the metric source has no table for it (hasTables=$hasTables)',
-      async ({ metricDataType, hasTables, supported }) => {
-        const source = hasTables
-          ? metricSource
-          : await Source.create({
-              kind: SourceKind.Metric,
-              team: team._id,
-              from: { databaseName: DEFAULT_DATABASE, tableName: '' },
-              timestampValueExpression: 'TimeUnix',
-              connection: connection._id,
-              name: 'Metrics without tables',
-            });
+      'should return 400 for metricDataType $metricDataType when charts cannot read it from the source',
+      async ({ metricDataType, metricTables, supported }) => {
+        const source = await Source.create({
+          kind: SourceKind.Metric,
+          team: team._id,
+          from: { databaseName: DEFAULT_DATABASE, tableName: '' },
+          metricTables,
+          timestampValueExpression: 'TimeUnix',
+          connection: connection._id,
+          name: 'Limited metrics',
+        });
         const payload = {
           startTime: DEFAULT_START_TIME,
           endTime: DEFAULT_END_TIME,
