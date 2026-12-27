@@ -15,26 +15,25 @@ echo ""
 node /etc/local/refresh-env.js
 
 NAMES="API,APP"
-CMDS=(
-  "PORT=${HYPERDX_API_PORT:-8000} HYPERDX_APP_PORT=${HYPERDX_APP_PORT:-8080} ./packages/api/bin/hyperdx api"
+set -- \
+  "PORT=${HYPERDX_API_PORT:-8000} HYPERDX_APP_PORT=${HYPERDX_APP_PORT:-8080} ./packages/api/bin/hyperdx api" \
   "cd ./packages/app/packages/app && HOSTNAME='${HYPERDX_APP_LISTEN_HOSTNAME:-0.0.0.0}' HYPERDX_API_PORT=${HYPERDX_API_PORT:-8000} PORT=${HYPERDX_APP_PORT:-8080} node server.js"
-)
 
 # When an external scheduler runs check-alerts, the in-app task would only
 # evaluate every alert once more at each container start, so leave it out.
 if [ "$RUN_SCHEDULED_TASKS_EXTERNALLY" != "true" ]; then
   NAMES="${NAMES},ALERT-TASK"
-  CMDS+=("./packages/api/bin/hyperdx task check-alerts")
+  set -- "$@" "./packages/api/bin/hyperdx task check-alerts"
 fi
 
 # Optionally include the dashboard provisioner task
 if [ -n "$DASHBOARD_PROVISIONER_DIR" ]; then
   NAMES="${NAMES},DASH-PROVISION"
-  CMDS+=("./packages/api/bin/hyperdx task provision-dashboards")
+  set -- "$@" "./packages/api/bin/hyperdx task provision-dashboards"
 fi
 
 # Use concurrently to run all services
 ./node_modules/.bin/concurrently \
   "--kill-others-on-fail" \
   "--names=${NAMES}" \
-  "${CMDS[@]}"
+  "$@"
