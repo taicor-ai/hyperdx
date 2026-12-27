@@ -931,6 +931,68 @@ describe('External API v2 Charts', () => {
       expect(Number(response.body.data[0]['series_0.data'])).toBe(25);
     });
 
+    it.each([
+      {
+        metricDataType: undefined,
+        metricTables: { gauge: 'otel_metrics_gauge' },
+        supported: 'gauge',
+      },
+      {
+        metricDataType: MetricsDataType.Summary,
+        metricTables: {
+          gauge: 'otel_metrics_gauge',
+          summary: 'otel_metrics_summary',
+        },
+        supported: 'gauge',
+      },
+      {
+        metricDataType: MetricsDataType.Gauge,
+        metricTables: undefined,
+        supported: 'none',
+      },
+    ])(
+      'should return 400 for metricDataType $metricDataType when charts cannot read it from the source',
+      async ({ metricDataType, metricTables, supported }) => {
+        const source = await Source.create({
+          kind: SourceKind.Metric,
+          team: team._id,
+          from: { databaseName: DEFAULT_DATABASE, tableName: '' },
+          metricTables,
+          timestampValueExpression: 'TimeUnix',
+          connection: connection._id,
+          name: 'Limited metrics',
+        });
+        const payload = {
+          startTime: DEFAULT_START_TIME,
+          endTime: DEFAULT_END_TIME,
+          series: [
+            {
+              sourceId: logSource.id.toString(),
+              aggFn: 'count',
+              where: '',
+              groupBy: [],
+            },
+            {
+              sourceId: source.id.toString(),
+              aggFn: 'avg',
+              metricName: 'test.metric.gauge',
+              metricDataType,
+              where: '',
+              groupBy: [],
+            },
+          ],
+        };
+
+        const response = await authRequest('post', BASE_URL)
+          .send(payload)
+          .expect(400);
+
+        expect(response.body.error).toBe(
+          `Series 1 needs a metricDataType this source supports: ${supported}`,
+        );
+      },
+    );
+
     it('should process series from different sources', async () => {
       const payload = {
         startTime: DEFAULT_START_TIME,

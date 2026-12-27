@@ -3,6 +3,7 @@ import { Granularity } from '@hyperdx/common-utils/dist/core/utils';
 import {
   ChartConfigWithOptDateRange,
   DisplayType,
+  MetricsDataType,
   pickSampleWeightExpressionProps,
   SourceKind,
 } from '@hyperdx/common-utils/dist/types';
@@ -599,6 +600,27 @@ router.post(
                       code: 'SOURCE_NOT_FOUND',
                     },
                   } as SeriesResult;
+                }
+
+                if (source.kind === SourceKind.Metric) {
+                  // Chart queries cannot read summary metrics.
+                  const supportedTypes = Object.values(MetricsDataType).filter(
+                    type =>
+                      type !== MetricsDataType.Summary &&
+                      _.get(source.metricTables, type),
+                  );
+                  if (
+                    !series.metricDataType ||
+                    !supportedTypes.includes(series.metricDataType)
+                  ) {
+                    return {
+                      error: {
+                        status: 400,
+                        message: `Series ${index} needs a metricDataType this source supports: ${supportedTypes.join(', ') || 'none'}`,
+                        code: 'METRIC_TYPE_NOT_SUPPORTED',
+                      },
+                    } as SeriesResult;
+                  }
                 }
 
                 const connection = await getConnectionById(
