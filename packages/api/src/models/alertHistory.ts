@@ -75,6 +75,12 @@ export interface IAlertHistory {
   /** Diagnostics for the evaluation that wrote this record. */
   analytics?: IAlertHistoryAnalytics;
   lastNotifiedAt?: Date;
+  /**
+   * Start of the window in which the open incident first fired, carried while
+   * it stays ALERT or PENDING after firing. Rows written before this field
+   * existed lack it; such an incident keeps its earlier eventId until it ends.
+   */
+  incidentStartedAt?: Date;
 }
 
 const AlertHistorySchema = new Schema<IAlertHistory>({
@@ -164,6 +170,10 @@ const AlertHistorySchema = new Schema<IAlertHistory>({
     default: undefined,
   },
   lastNotifiedAt: {
+    type: Date,
+    required: false,
+  },
+  incidentStartedAt: {
     type: Date,
     required: false,
   },

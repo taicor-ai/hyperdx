@@ -254,6 +254,8 @@ export type AlertMessageTemplateDefaultView = {
   endTime: Date;
   granularity: string;
   group?: string;
+  /** Start of the incident this notification belongs to, when known. */
+  incidentStartedAt?: Date;
   isGroupedAlert: boolean;
   savedSearch?: ISavedSearch | null;
   source?: ISource | null;
@@ -727,6 +729,12 @@ export const renderAlertTemplate = async ({
       // Explicitly track if this is a grouped alert
       isGrouped: view.isGroupedAlert,
       ...(view.isGroupedAlert && group ? { groupId: group } : {}),
+      // One id per incident, so a receiver can thread its repeats and resolve
+      // and tell the next incident apart. Left out when unknown, which keeps
+      // the id an incident recorded before this field already had.
+      ...(view.incidentStartedAt
+        ? { incidentStartedAt: view.incidentStartedAt.getTime() }
+        : {}),
     });
 
     jobs.push({

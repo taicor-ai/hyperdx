@@ -492,6 +492,7 @@ async function loadAlerts(): Promise<AlertTask[]> {
       group: latest.group,
       fired: latest.fired,
       lastNotifiedAt: latest.lastNotifiedAt,
+      incidentStartedAt: latest.incidentStartedAt,
     });
   }
 
@@ -522,6 +523,7 @@ async function loadAlerts(): Promise<AlertTask[]> {
             createdAt: 1,
             fired: 1,
             lastNotifiedAt: 1,
+            incidentStartedAt: 1,
             groupValues: 1,
           },
         ).lean();
@@ -533,6 +535,7 @@ async function loadAlerts(): Promise<AlertTask[]> {
             group: row.group,
             fired: row.fired,
             lastNotifiedAt: row.lastNotifiedAt,
+            incidentStartedAt: row.incidentStartedAt,
             groupValues: row.groupValues,
           });
         }

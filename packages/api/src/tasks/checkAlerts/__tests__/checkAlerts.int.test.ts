@@ -50,6 +50,7 @@ import {
   partitionPreviousMapsByAlert,
   processAlert,
 } from '@/tasks/checkAlerts';
+import { inlineNotificationDispatcher } from '@/tasks/checkAlerts/notifications';
 import {
   AlertDetails,
   AlertProvider,
@@ -11519,6 +11520,7 @@ describe('checkAlerts', () => {
         silencedEvaluations: number[] = [],
         numConsecutiveWindows?: number,
         threshold = 1,
+        beforeEvaluation?: (index: number, alertId: string) => Promise<void>,
       ) => {
         const {
           team,
@@ -11562,8 +11564,10 @@ describe('checkAlerts', () => {
           })),
         );
 
+        const dispatch = jest.spyOn(inlineNotificationDispatcher, 'dispatch');
         const notificationCounts: number[] = [];
         for (const [i, time] of evaluations.entries()) {
+          await beforeEvaluation?.(i, details.alert.id);
           details.alert.silenced = silencedEvaluations.includes(i)
             ? { at: new Date(), until: new Date(Date.now() + 3600000) }
             : undefined;
@@ -11583,7 +11587,12 @@ describe('checkAlerts', () => {
         const histories = await AlertHistory.find({
           alert: details.alert.id,
         }).sort({ createdAt: 1 });
-        return { notificationCounts, histories };
+        const notifications = dispatch.mock.calls.map(([job]) => ({
+          eventId: job.eventId,
+          group: job.group,
+          state: job.message.state,
+        }));
+        return { notificationCounts, histories, notifications };
       };
 
       const SUSTAINED = ['00:05:00', '00:10:00', '00:15:00', '00:20:00'];
@@ -11826,6 +11835,152 @@ describe('checkAlerts', () => {
             .map(h => h.lastNotifiedAt?.toISOString().slice(11, 16));
         expect(notifiedAt('a')).toEqual(['00:10', '00:10', '00:20', '00:20']);
         expect(notifiedAt('b')).toEqual(['00:15', '00:15', '00:25']);
+      });
+
+      // eventId names one incident: a receiver threads its repeats and its
+      // resolve together, and starts a new thread for the next incident.
+      describe('incident identity (eventId)', () => {
+        const ids = (notifications: { eventId: string }[]) => {
+          const seen: string[] = [];
+          return notifications.map(({ eventId }) => {
+            if (!seen.includes(eventId)) seen.push(eventId);
+            return seen.indexOf(eventId);
+          });
+        };
+
+        it('keeps one eventId per incident and gives the next incident a new one', async () => {
+          // ALERT, repeat, resolve; then ALERT and resolve again.
+          const { notifications } = await runBreaches(
+            ['00:05:00', '00:10:00', '00:25:00'],
+            ['00:12:00', '00:17:00', '00:22:00', '00:32:00', '00:37:00'],
+          );
+          expect(notifications.map(n => n.state)).toEqual([
+            'ALERT',
+            'ALERT',
+            'OK',
+            'ALERT',
+            'OK',
+          ]);
+          expect(ids(notifications)).toEqual([0, 0, 0, 1, 1]);
+        });
+
+        it('keeps the eventId when a run catches up a firing and its resolve', async () => {
+          // Threshold 2. The 00:22 run evaluates 00:05 (ALERT) through 00:15
+          // (one row, OK) at once, so it fires and resolves in one run.
+          const { notifications } = await runBreaches(
+            ['00:05:00', '00:05:30', '00:15:00', '00:25:00', '00:25:30'],
+            ['00:07:00', '00:22:00', '00:32:00', '00:37:00'],
+            undefined,
+            undefined,
+            [],
+            undefined,
+            2,
+          );
+          expect(notifications.map(n => n.state)).toEqual([
+            'ALERT',
+            'OK',
+            'ALERT',
+            'OK',
+          ]);
+          expect(ids(notifications)).toEqual([0, 0, 1, 1]);
+        });
+
+        it.each([
+          ['ungrouped', undefined],
+          ['grouped', 'ServiceName'],
+        ])(
+          'keeps the eventId when a missed evaluation drops a firing alert to PENDING (%s)',
+          async (_, groupBy) => {
+            const { histories, notifications } = await runBreaches(
+              [...SUSTAINED, '00:25:00', '00:30:00'],
+              ['00:12:00', '00:17:00', '00:22:00', '00:32:00', '00:37:00'],
+              undefined,
+              groupBy,
+              [],
+              2,
+            );
+            expect(histories.map(h => h.state)).toEqual([
+              'PENDING',
+              'ALERT',
+              'ALERT',
+              'PENDING',
+              'ALERT',
+            ]);
+            expect(ids(notifications)).toEqual([0, 0, 0]);
+          },
+        );
+
+        it('keeps the eventId across a silence and a re-notify interval', async () => {
+          const { notifications } = await runBreaches(
+            [...SUSTAINED, '00:25:00'],
+            [...EVALUATIONS, '00:32:00', '00:37:00'],
+            10,
+            undefined,
+            [0],
+          );
+          // 00:12 silenced, 00:17 notifies, 00:22 skipped, 00:27 notifies,
+          // 00:32 skipped, 00:37 resolves.
+          expect(notifications.map(n => n.state)).toEqual([
+            'ALERT',
+            'ALERT',
+            'OK',
+          ]);
+          expect(ids(notifications)).toEqual([0, 0, 0]);
+        });
+
+        it('gives each group its own incident, and resolves a vanished group with it', async () => {
+          // api fires twice then resolves; web fires once, then is missing.
+          const { notifications } = await runBreaches(
+            [
+              ['00:05:00', 'api'],
+              ['00:05:00', 'web'],
+              ['00:10:00', 'api'],
+            ],
+            ['00:12:00', '00:17:00', '00:22:00'],
+            undefined,
+            'ServiceName',
+          );
+          const of = (service: string) =>
+            notifications.filter(n => n.group === `ServiceName:${service}`);
+          expect(of('api').map(n => n.state)).toEqual(['ALERT', 'ALERT', 'OK']);
+          expect(of('web').map(n => n.state)).toEqual(['ALERT', 'OK']);
+          expect(new Set(of('api').map(n => n.eventId)).size).toBe(1);
+          expect(new Set(of('web').map(n => n.eventId)).size).toBe(1);
+          expect(of('api')[0].eventId).not.toBe(of('web')[0].eventId);
+        });
+
+        it('resolves an incident recorded before incidents were tracked with its old eventId', async () => {
+          // Rows written by an earlier build have no incident start. The open
+          // incident keeps the eventId that build sent until it resolves.
+          const { histories, notifications } = await runBreaches(
+            ['00:05:00', '00:10:00', '00:25:00'],
+            ['00:12:00', '00:17:00', '00:22:00', '00:32:00'],
+            undefined,
+            undefined,
+            [],
+            undefined,
+            1,
+            async (index, alertId) => {
+              if (index === 1) {
+                await AlertHistory.updateMany(
+                  { alert: alertId },
+                  { $unset: { incidentStartedAt: 1 } },
+                );
+              }
+            },
+          );
+          expect(notifications.map(n => n.state)).toEqual([
+            'ALERT',
+            'ALERT',
+            'OK',
+            'ALERT',
+          ]);
+          expect(ids(notifications)).toEqual([0, 1, 1, 2]);
+          expect(histories[1].incidentStartedAt).toBeUndefined();
+          expect(histories[3].incidentStartedAt).toEqual(
+            new Date('2024-01-01T00:25:00.000Z'),
+          );
+        });
       });
     });
 
