@@ -12,7 +12,7 @@ import { deliverToChannel } from '@/tasks/checkAlerts/transports';
  * deduplicate without re-deriving it.
  */
 export type NotificationJob = {
-  /** Idempotency key: objectHash(alertId, channel, group). */
+  /** objectHash(alertId, channel, group, incident start): one per incident. */
   eventId: string;
   alertId?: string;
   teamId?: string;

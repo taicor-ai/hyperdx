@@ -499,6 +499,7 @@ const fireChannelEvent = async ({
   dashboard,
   endTime,
   group,
+  incidentStartedAt,
   isGroupedAlert,
   metadata,
   savedSearch,
@@ -517,6 +518,7 @@ const fireChannelEvent = async ({
   dashboard?: IDashboard | null;
   endTime: Date;
   group?: string;
+  incidentStartedAt?: Date;
   isGroupedAlert: boolean;
   metadata: Metadata;
   savedSearch?: ISavedSearch | null;
@@ -575,6 +577,7 @@ const fireChannelEvent = async ({
     endTime,
     granularity: `${windowSizeInMins} minute`,
     group,
+    incidentStartedAt,
     isGroupedAlert,
     savedSearch,
     source,
@@ -1328,6 +1331,7 @@ export const processAlert = async (
           previous.state === AlertState.PENDING);
       if (history.fired) {
         history.lastNotifiedAt = previous?.lastNotifiedAt;
+        history.incidentStartedAt = previous?.incidentStartedAt;
       }
     };
 
@@ -1368,12 +1372,15 @@ export const processAlert = async (
       state,
       startTime = nowInMinsRoundDown,
       attributes = {},
+      incidentStartedAt: resolvedIncidentStartedAt,
     }: {
       state: AlertState;
       totalCount: number;
       group: string;
       startTime?: Date;
       attributes?: Record<string, string>;
+      /** The incident a resolve ends. A firing works out its own. */
+      incidentStartedAt?: Date;
     }): Promise<boolean> => {
       // KNOWN LIMITATION: Alert data (including silenced state) is fetched when
       // the task is queued via AlertProvider, not when it processes. If a user
@@ -1381,18 +1388,32 @@ export const processAlert = async (
       // execution may still send a notification. Subsequent alert checks will
       // respect the silenced state. This trade-off maintains architectural
       // separation from direct database access.
-      // Opt-in re-notify interval: a group that was already firing (ALERT, or
-      // PENDING after it fired) carries its last notification time forward,
-      // silenced or not, so the previous evaluation is all this needs to read.
+      // A group that was already firing (ALERT, or PENDING after it fired)
+      // continues its incident. A firing carries the incident's start forward,
+      // or starts a new incident in this window; a resolve names the incident
+      // it ends. Set before the silence and interval checks, so a suppressed
+      // firing still carries it.
+      const previous = previousMap.get(computeHistoryMapKey(alert.id, group));
+      const continuesIncident =
+        previous?.state === AlertState.ALERT ||
+        (previous?.state === AlertState.PENDING && previous.fired === true);
+      const incidentStartedAt =
+        state === AlertState.ALERT
+          ? continuesIncident
+            ? previous.incidentStartedAt
+            : startTime
+          : resolvedIncidentStartedAt;
+      if (state === AlertState.ALERT) {
+        getOrCreateHistory(group).incidentStartedAt = incidentStartedAt;
+      }
+      // Opt-in re-notify interval: a continuing incident carries its last
+      // notification time forward, silenced or not.
       const renotifyMinutes =
         state === AlertState.ALERT ? alert.renotifyIntervalMinutes : undefined;
       if (renotifyMinutes) {
-        const previous = previousMap.get(computeHistoryMapKey(alert.id, group));
-        getOrCreateHistory(group).lastNotifiedAt =
-          previous?.state === AlertState.ALERT ||
-          (previous?.state === AlertState.PENDING && previous.fired === true)
-            ? previous.lastNotifiedAt
-            : undefined;
+        getOrCreateHistory(group).lastNotifiedAt = continuesIncident
+          ? previous.lastNotifiedAt
+          : undefined;
       }
 
       if ((alert.silenced?.until?.getTime() ?? 0) > Date.now()) {
@@ -1445,6 +1466,7 @@ export const processAlert = async (
             startTime,
             endTime: fns.addMinutes(startTime, windowSizeInMins),
             group,
+            incidentStartedAt,
             isGroupedAlert: hasGroupBy,
             metadata,
             savedSearch: (details as any).savedSearch,
@@ -1538,6 +1560,7 @@ export const processAlert = async (
           attributes:
             groupAttributes.get(groupKey) ??
             groupValuesToAttributes(previousHistory?.groupValues),
+          incidentStartedAt: previousHistory?.incidentStartedAt,
         });
       }
     };
@@ -1922,6 +1945,7 @@ export const processAlert = async (
             ...(groupPrevious || {}),
             state: AlertState.ALERT,
             fired: true,
+            incidentStartedAt: history.incidentStartedAt,
           } as AggregatedAlertHistory;
         }
       }
@@ -1999,6 +2023,7 @@ export interface AggregatedAlertHistory {
   group?: string;
   fired?: boolean;
   lastNotifiedAt?: Date;
+  incidentStartedAt?: Date;
   groupValues?: GroupValue[] | null;
 }
 
@@ -2037,7 +2062,12 @@ export const getAlertHistoryLookbackMs = (interval: AlertInterval): number => {
 /** Latest AlertHistory row per alert, minus the fat `lastValues` array. */
 export type LatestAlertHistory = Pick<
   AggregatedAlertHistory,
-  'createdAt' | 'state' | 'group' | 'fired' | 'lastNotifiedAt'
+  | 'createdAt'
+  | 'state'
+  | 'group'
+  | 'fired'
+  | 'lastNotifiedAt'
+  | 'incidentStartedAt'
 >;
 
 /**
@@ -2084,6 +2114,7 @@ export const getLatestAlertHistories = async (
             group: 1,
             fired: 1,
             lastNotifiedAt: 1,
+            incidentStartedAt: 1,
           },
         )
           .sort({ createdAt: -1 })
@@ -2105,6 +2136,7 @@ export const getLatestAlertHistories = async (
               group: latest.group,
               fired: latest.fired,
               lastNotifiedAt: latest.lastNotifiedAt,
+              incidentStartedAt: latest.incidentStartedAt,
             }
           : null,
       ]),
@@ -2176,6 +2208,7 @@ export const getPreviousAlertHistories = async (
             createdAt: 1,
             fired: 1,
             lastNotifiedAt: 1,
+            incidentStartedAt: 1,
             groupValues: 1,
           },
         )
@@ -2197,6 +2230,7 @@ export const getPreviousAlertHistories = async (
               group: row.group,
               fired: row.fired,
               lastNotifiedAt: row.lastNotifiedAt,
+              incidentStartedAt: row.incidentStartedAt,
               groupValues: row.groupValues,
             });
           }
